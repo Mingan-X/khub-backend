@@ -1,0 +1,46 @@
+name: Deploy selected release
+on:
+  workflow_dispatch:
+    inputs:
+      backend_commit:
+        description: Full backend commit staged by CI
+        required: true
+        type: string
+      frontend_commit:
+        description: Full frontend commit staged by CI
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: knowledge-hub-promotion
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Validate model and activate versioned configuration with staged images
+        env:
+          BACKEND: ${{ inputs.backend_commit }}
+          FRONTEND: ${{ inputs.frontend_commit }}
+          RELEASE_KEY: ${{ secrets.KH_RELEASE_KEY }}
+          KNOWN_HOSTS: ${{ vars.KH_KNOWN_HOSTS }}
+          SERVER: ${{ vars.KH_SSH_HOST }}
+          CHAT_API_KEY: ${{ secrets.KH_CHAT_API_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKEND" =~ ^[a-f0-9]{40}$ && "$FRONTEND" =~ ^[a-f0-9]{40}$ ]]
+          if [[ -z "$CHAT_API_KEY" ]]; then
+            echo '::error::Set repository secret KH_CHAT_API_KEY before deploying.'
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/kh_release_key"
+          known="$RUNNER_TEMP/kh_release_hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$RELEASE_KEY" > "$key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known"
+          # The server reads public configuration from the selected backend image.
+          # The API key travels over stdin, never as an SSH argument or build input.
+          printf '%s' "$CHAT_API_KEY" | ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -i "$key" "root@$SERVER" "activate-config $BACKEND $FRONTEND"

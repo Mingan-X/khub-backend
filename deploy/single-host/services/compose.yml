@@ -1,0 +1,172 @@
+name: khub-services
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: ${LANGFUSE_DATABASE_URL:?required}
+  NEXTAUTH_URL: http://127.0.0.1:18300
+  NEXTAUTH_SECRET: ${LANGFUSE_AUTH_SECRET:?required}
+  SALT: ${LANGFUSE_SALT:?required}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?required}
+  TELEMETRY_ENABLED: 'false'
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required}
+  CLICKHOUSE_CLUSTER_ENABLED: 'false'
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: '6379'
+  REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:?required}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: khub-langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://rustfs:9000
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_KEY:?required}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET:?required}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: 'true'
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: khub-langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_KEY:?required}
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET:?required}
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://127.0.0.1:19000
+  LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://rustfs:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: 'true'
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  LANGFUSE_S3_BATCH_EXPORT_ENABLED: 'false'
+  LANGFUSE_INIT_ORG_ID: khub-local
+  LANGFUSE_INIT_ORG_NAME: Knowledge Hub
+  LANGFUSE_INIT_PROJECT_ID: khub-local
+  LANGFUSE_INIT_PROJECT_NAME: Knowledge Hub
+  LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?required}
+  LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?required}
+  LANGFUSE_INIT_USER_EMAIL: admin@knowledge-hub.example.com
+  LANGFUSE_INIT_USER_NAME: admin
+  LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?required}
+  AUTH_DISABLE_SIGNUP: 'true'
+services:
+  mem0:
+    image: khub-mem0:${RELEASE_COMMIT:?required}
+    build:
+      context: .
+      dockerfile: Mem0.Dockerfile
+      target: api
+    restart: unless-stopped
+    env_file: mem0.env
+    volumes:
+      - mem0_history:/app/history
+    ports:
+      - 127.0.0.1:18888:8000
+    networks:
+      shared:
+        aliases: [khub-mem0]
+    mem_limit: 1536m
+    logging: *logging
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/auth/setup-status',timeout=5)"]
+      interval: 15s
+      timeout: 7s
+      retries: 20
+      start_period: 60s
+  mem0-dashboard:
+    image: khub-mem0-dashboard:${RELEASE_COMMIT:?required}
+    build:
+      context: .
+      dockerfile: Mem0.Dockerfile
+      target: dashboard
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:18888
+      NEXT_PUBLIC_INSTANCE_NAME: Knowledge Hub Memory
+      API_INTERNAL_URL: http://mem0:8000
+    ports:
+      - 127.0.0.1:18301:3000
+    networks: [shared]
+    mem_limit: 512m
+    depends_on:
+      mem0: {condition: service_healthy}
+    logging: *logging
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3000/]
+      interval: 15s
+      retries: 12
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.12@sha256:8a790dd3468db22b1d4e7b18a176f378ff5ff6053b9c48dd4ea1fa71a24c5ba6
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    networks: [private]
+    mem_limit: 3g
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    logging: *logging
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, http://127.0.0.1:8123/ping]
+      interval: 10s
+      retries: 20
+      start_period: 45s
+  langfuse-redis:
+    image: redis:7.2.17-alpine3.22@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${LANGFUSE_REDIS_PASSWORD:?required}
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 384mb, --maxmemory-policy, noeviction, --requirepass, '${LANGFUSE_REDIS_PASSWORD:?required}']
+    volumes: [langfuse_redis:/data]
+    networks: [private]
+    mem_limit: 512m
+    logging: *logging
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      retries: 10
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:4.93.0@sha256:2618328d9196736b8e368e9725331e26266b0c3b9582d8955b50ee6aaa5ca5a1
+    restart: unless-stopped
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0
+    ports:
+      - 127.0.0.1:18300:3000
+    networks:
+      shared:
+        aliases: [khub-langfuse-web]
+      private: {}
+    mem_limit: 2g
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      langfuse-redis: {condition: service_healthy}
+    logging: *logging
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/public/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 90s
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.93.0@sha256:2d591b0cc903e80f2f874f416d2b4e4829759f0dbfcd5a41a8af14f03f9eb029
+    restart: unless-stopped
+    environment:
+      <<: *langfuse-env
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://rustfs:9000
+    networks: [shared, private]
+    mem_limit: 1536m
+    depends_on:
+      langfuse-web: {condition: service_healthy}
+    logging: *logging
+networks:
+  shared:
+    external: true
+    name: khub_default
+  private: {}
+volumes:
+  mem0_history: {}
+  clickhouse_data: {}
+  clickhouse_logs: {}
+  langfuse_redis: {}

@@ -1,0 +1,34 @@
+name: Prepare self-hosted services
+on:
+  workflow_dispatch:
+    inputs:
+      backend_commit:
+        description: Full tested backend commit staged on server
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: knowledge-hub-promotion
+  cancel-in-progress: false
+jobs:
+  services:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Prepare fixed service versions without switching the application
+        env:
+          BACKEND: ${{ inputs.backend_commit }}
+          RELEASE_KEY: ${{ secrets.KH_RELEASE_KEY }}
+          KNOWN_HOSTS: ${{ vars.KH_KNOWN_HOSTS }}
+          SERVER: ${{ vars.KH_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKEND" =~ ^[a-f0-9]{40}$ ]]
+          umask 077
+          key="$RUNNER_TEMP/kh_services_key"
+          known="$RUNNER_TEMP/kh_services_hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$RELEASE_KEY" > "$key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -i "$key" "root@$SERVER" "prepare-services $BACKEND"

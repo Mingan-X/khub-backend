@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+runtime.env
+chat.env
+release.env
+candidate.env
+volumes/
+.pytest_cache/
+# Local evaluation results can contain authorized source text.
+tmp/evaluations/
+tmp/release-config-tests.log
+tmp/image-retention-tests.log
+tmp/selfhost-tests.log
+mem0.env
+rc.env
+**/credentials.json
+**/app-secrets.json
+
+# Generated verification output and local execution state.
+tmp/

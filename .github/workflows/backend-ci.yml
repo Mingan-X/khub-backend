@@ -1,0 +1,87 @@
+name: Backend CI
+
+# 推送到这些分支，或提交面向 main 的 PR 时执行
+on:
+  push:
+    branches: [main]
+    tags: ['ship-*']
+  pull_request:
+    branches: [main]
+
+# Main/ship pushes publish and stage; activation remains an explicit workflow.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    # 使用 GitHub 提供的 Ubuntu 构建机器
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source
+        # actions/checkout v7.0.1，固定到具体提交
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check deployment configuration without production secrets
+        run: |
+          python3 deploy/single-host/check-compose.py
+          python3 deploy/single-host/services/check_config.py
+
+      - name: Build pinned self-hosted Mem0 images
+        run: |
+          docker build --target api -f deploy/single-host/services/Mem0.Dockerfile -t khub-mem0:ci deploy/single-host/services
+          docker build --target dashboard -f deploy/single-host/services/Mem0.Dockerfile -t khub-mem0-dashboard:ci deploy/single-host/services
+
+      - name: Build backend image
+        run: docker build --pull --tag knowledge-hub-backend:ci .
+
+      - name: Check Python dependencies
+        run: |
+          docker run --rm --network none \
+            --entrypoint /app/.venv/bin/python \
+            knowledge-hub-backend:ci \
+            -c "import fastapi, uvicorn, sqlalchemy, asyncpg, pymongo, langchain, elasticsearch, neo4j; print('Dependency imports OK')"
+
+      - name: Run backend tests
+        run: |
+          docker run --rm --network none \
+            --env MONGO_URI=mongodb://127.0.0.1:27017/knowledge_hub \
+            --mount "type=bind,source=${{ github.workspace }}/tests,target=/tests,readonly" \
+            --entrypoint /app/.venv/bin/python \
+            knowledge-hub-backend:ci \
+            -B -m unittest discover -s /tests -v
+
+      - name: Publish tested image
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/ship-'))
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag knowledge-hub-backend:ci "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+          ref=$(docker inspect "$image:sha-$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$image@sha256:" | head -1)
+          echo "RELEASE_REF=$ref" >> "$GITHUB_ENV"
+          echo "Published: \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage release candidate on server
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/ship-'))
+        env:
+          STAGE_KEY: ${{ secrets.KH_STAGE_KEY }}
+          KNOWN_HOSTS: ${{ vars.KH_KNOWN_HOSTS }}
+          SERVER: ${{ vars.KH_SSH_HOST }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/kh_stage_key"
+          known="$RUNNER_TEMP/kh_stage_hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$STAGE_KEY" > "$key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known"
+          printf '%s' "$REGISTRY_TOKEN" | ssh -T -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" "root@$SERVER" "stage $RELEASE_REF $GITHUB_SHA $GITHUB_ACTOR"
