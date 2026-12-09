@@ -64,6 +64,12 @@ class Mem0Client:
 
     def identity(self, user_id, scope):
         prefix = 'kh-local-v1-' if self.selfhosted else 'kh-v16-'
+        namespace = getattr(self.config, 'mem0_namespace', '')
+        if namespace:
+            return {
+                'user_id': 'kh-env-' + namespace + '-user-' + str(user_id),
+                'run_id': prefix + 'env-' + namespace + '-' + scope['id'],
+            }
         return {"user_id": "kh-user-" + str(user_id), "run_id": prefix + scope["id"]}
 
     def validate_row(self, row, user_id, scope):
@@ -71,6 +77,9 @@ class Mem0Client:
             raise ValueError("invalid Mem0 row")
         identity = self.identity(user_id, scope)
         metadata = row.get("metadata") or {}
+        namespace = getattr(self.config, 'mem0_namespace', '')
+        if namespace and (not isinstance(metadata, dict) or metadata.get('kh_environment') != namespace):
+            raise ValueError('Mem0 environment mismatch')
         if (any(k in row and row[k] != v for k, v in identity.items())
             or ("session_id" in row and row["session_id"] != identity["run_id"])
             or not isinstance(metadata, dict) or metadata.get("kh_user") != str(user_id)
@@ -99,9 +108,13 @@ class Mem0Client:
         instructions = ("Only extract explicitly stated durable personal preferences or identity. Exclude current-session tasks,"
             " temporary restrictions and company knowledge facts." if scope["kind"] == "profile" else
             "Only extract explicitly stated tasks and temporary constraints for this session. Exclude durable profile/preferences.")
+        metadata = {"kh_scope": scope["id"], "kh_kind": scope["kind"], "kh_user": str(user_id), "kh_schema": 1}
+        namespace = getattr(self.config, 'mem0_namespace', '')
+        if namespace:
+            metadata['kh_environment'] = namespace
         return await self.request("add", "POST", '/memories' if self.selfhosted else "/v3/memories/add/", json={
             **self.identity(user_id, scope), "messages": [{"role": "user", "content": question}],
-            "metadata": {"kh_scope": scope["id"], "kh_kind": scope["kind"], "kh_user": str(user_id), "kh_schema": 1},
+            "metadata": metadata,
             ('prompt' if self.selfhosted else 'custom_instructions'): instructions})
 
     async def delete(self, user_id, scope):

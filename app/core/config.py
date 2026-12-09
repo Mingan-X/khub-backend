@@ -297,8 +297,8 @@ class Settings(BaseSettings):
     @classmethod
     def valid_langfuse_url(cls, value):
         if value is None: return None
-        if value == 'http://khub-langfuse-web:3000':
-            return value  # Fixed service alias on the private Docker network.
+        if value.rstrip('/') in {'http://khub-langfuse-web:3000', 'http://127.0.0.1:18300'}:
+            return value.rstrip('/')  # Private service alias or fixed SSH tunnel endpoint.
         p = urlsplit(value)
         if p.scheme != 'https' or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ('', '/'):
             raise ValueError('LANGFUSE_BASE_URL必须是显式HTTPS根地址，无凭据、路径或查询参数')
@@ -321,22 +321,27 @@ class Settings(BaseSettings):
     mem0_provider: Literal['cloud', 'selfhosted'] = 'cloud'
     mem0_api_key: SecretStr | None = None
     mem0_host: str = "https://api.mem0.ai"
+    mem0_namespace: str = Field(default='', pattern=r'^(?:[a-z][a-z0-9_-]{0,31})?$')
+    """Optional environment namespace; empty preserves existing production identities."""
     mem0_top_k: int = Field(default=5, ge=1, le=5)
     mem0_timeout_seconds: float = Field(default=10, gt=0, le=30)
 
     @field_validator("mem0_host")
     @classmethod
     def validate_mem0_host(cls, value):
-        """当前确认的是Mem0云，避免Key随任意重定向或请求域外发。"""
-        if value.rstrip("/") not in {'https://api.mem0.ai', 'http://khub-mem0:8000'}:
-            raise ValueError("MEM0_HOST仅允许Mem0云或固定内网服务地址")
+        """Only allow the hosted API, private service alias or fixed SSH tunnel."""
+        if value.rstrip("/") not in {'https://api.mem0.ai', 'http://khub-mem0:8000', 'http://127.0.0.1:18888'}:
+            raise ValueError("MEM0_HOST仅允许Mem0云、固定内网服务或本机SSH隧道地址")
         return value.rstrip("/")
 
     @model_validator(mode='after')
     def mem0_provider_matches_host(self):
-        expected = 'https://api.mem0.ai' if self.mem0_provider == 'cloud' else 'http://khub-mem0:8000'
-        if self.mem0_host != expected:
+        expected = {'https://api.mem0.ai'} if self.mem0_provider == 'cloud' else {
+            'http://khub-mem0:8000', 'http://127.0.0.1:18888'}
+        if self.mem0_host not in expected:
             raise ValueError('MEM0_PROVIDER与MEM0_HOST不匹配，禁止向其它服务发送密钥')
+        if self.mem0_host == 'http://127.0.0.1:18888' and not self.mem0_namespace:
+            raise ValueError('通过本机隧道使用Mem0必须设置独立MEM0_NAMESPACE')
         return self
 
     _validate_ai_url = field_validator("ai_chat_base_url", "rerank_base_url")(validate_embedding_url.__func__)
