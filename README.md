@@ -59,6 +59,7 @@ python deploy/single-host/services/check_config.py
 - [系统架构与数据流](docs/architecture.md)
 - [开发与数据维护](docs/development.md)
 - [测试与评测](docs/testing.md)
+- [本地连接自部署记忆与追踪](docs/remote-dev-services.md)
 - [单机部署与发布](deploy/single-host/README.md)
 - [记忆和追踪服务部署](deploy/single-host/services/README.md)
 
