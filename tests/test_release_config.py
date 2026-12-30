@@ -43,7 +43,13 @@ OLD_IMAGES = {role: 'ghcr.io/mingan-x/knowledge-hub-' + role + '@sha256:' + digi
 class SchemaTests(unittest.TestCase):
     def test_checked_in_config_valid(self):
         checked = release.validate_config((SOURCE / 'chat-config.json').read_bytes())
-        self.assertEqual(checked['environment'], {**CONFIG['environment'], **KG_ENV, **release.SERVICE_ENV})
+        self.assertEqual(checked['environment'], {
+            'AI_CHAT_BASE_URL': 'https://cf.api.fan/v1',
+            'AI_CHAT_MODEL': 'qwen3.7-plus',
+            'KG_BASE_URL': 'https://cf.api.fan/v1',
+            'KG_MODEL': 'qwen3.7-plus',
+            **release.SERVICE_ENV,
+        })
 
     def test_config_cannot_carry_secrets_or_unrelated_environment(self):
         for key in ('AI_CHAT_API_KEY', 'KG_API_KEY', 'POSTGRES_PASSWORD', 'PYTHONPATH'):

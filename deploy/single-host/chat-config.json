@@ -2,9 +2,9 @@
   "schema_version": 1,
   "environment": {
     "AI_CHAT_BASE_URL": "https://cf.api.fan/v1",
-    "AI_CHAT_MODEL": "qwen3.7-flash",
+    "AI_CHAT_MODEL": "qwen3.7-plus",
     "KG_BASE_URL": "https://cf.api.fan/v1",
-    "KG_MODEL": "qwen3.7-flash",
+    "KG_MODEL": "qwen3.7-plus",
     "MEM0_ENABLED": "true",
     "MEM0_PROVIDER": "selfhosted",
     "MEM0_HOST": "http://khub-mem0:8000",

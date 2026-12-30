@@ -1,6 +1,6 @@
 # 模型配置随 CI/CD 发布
 
-文档问答和知识图谱抽取采用 PackyAPI 的 `bailian` 分组、`qwen3.7-flash`。图谱切换只有在真实 JSON 抽取预检和版本发布成功后才生效，代码提交本身不代表线上已切换。
+文档问答和知识图谱抽取均配置为 PackyAPI 的 `bailian` 分组下的 `qwen3.7-plus`。发布流程会验证内部 JSON、流式工具调用、流式回答和图谱抽取。预检通过并激活版本后，新配置才会在线上生效。
 
 ## 发布流程与配置归属
 
@@ -147,7 +147,7 @@ curl -fsS https://SERVER_HOST/api/health
 python3 -m json.tool release.json
 ```
 
-应显示 PackyAPI 地址、`qwen3.7-flash`，健康接口返回 `status: ok`。不要输出 `chat.env` 或完整容器环境。再在内置浏览器复验《必看说明》的问答，确认工具检索、引用、逐段回答以及刷新后的会话记录。
+确认问答与图谱两行都显示 PackyAPI 地址和 `qwen3.7-plus`，健康接口返回 `status: ok`。不要输出 `chat.env` 或完整容器环境。再在内置浏览器复验《必看说明》的问答，确认工具检索、引用、逐段回答以及刷新后的会话记录。
 
 ## 6. 失败与恢复边界
 
